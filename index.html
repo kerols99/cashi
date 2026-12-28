@@ -369,6 +369,14 @@ button{font-family:inherit}
   <div id="loans-content"></div>
 </div>
 
+<div class="sheet-overlay" id="person-overlay" onclick="closePersonView()" style="z-index:210"></div>
+<div class="sheet" id="person-sheet" style="z-index:211">
+  <div class="sheet-handle"></div>
+  <div class="sheet-title" id="person-title">—</div>
+  <div id="person-summary" style="font-size:12px;color:var(--ink-faint);margin-bottom:12px"></div>
+  <div id="person-content"></div>
+</div>
+
 <div class="sheet-overlay" id="trust-overlay" onclick="closeTrustView()"></div>
 <div class="sheet" id="trust-sheet">
   <div class="sheet-handle"></div>
@@ -462,11 +470,11 @@ const sb = supabase.createClient(SB_URL, SB_KEY);
 
 const CATS = {
   in:  [ {v:'rent', l:'🏠 إيجار بارتشن'}, {v:'personal_income', l:'💼 راتب / دخل شخصي'}, {v:'loan_repay', l:'✅ استرجاع سلفة'}, {v:'trust_in', l:'🛡️ استلام أمانة'}, {v:'other_in', l:'💰 دخل تاني'} ],
-  out: [ {v:'refund', l:'🔄 مرتجع تأمين'}, {v:'work_expense', l:'🏢 مصروف شغل'}, {v:'personal_expense', l:'🏡 مصروف شخصي'}, {v:'loan', l:'🤝 سلفة'}, {v:'trust_out', l:'📤 رد أمانة'} ],
+  out: [ {v:'refund', l:'🔄 مرتجع تأمين'}, {v:'work_expense', l:'🏢 مصروف شغل'}, {v:'personal_expense', l:'🏡 مصروف شخصي'}, {v:'loan', l:'🤝 سلفة'}, {v:'loan_prior', l:'📒 سلفة سابقة (بدون خصم من الدرج)'}, {v:'trust_out', l:'📤 رد أمانة'} ],
 };
-const CAT_LABELS = { rent:'إيجار بارتشن', personal_income:'راتب / دخل شخصي', other_in:'دخل آخر', refund:'مرتجع تأمين', work_expense:'مصروف شغل', personal_expense:'مصروف شخصي', loan:'سلفة', loan_repay:'استرجاع سلفة', trust_in:'استلام أمانة', trust_out:'رد أمانة' };
-const CAT_ICONS  = { rent:'🏠', personal_income:'💼', other_in:'💰', refund:'🔄', work_expense:'🏢', personal_expense:'🏡', loan:'🤝', loan_repay:'✅', trust_in:'🛡️', trust_out:'📤' };
-const CAT_COLORS = { rent:'#2F6B4F', personal_income:'#8A6D3B', other_in:'#5B9C7E', refund:'#9C6B30', work_expense:'#8B3A2E', personal_expense:'#B8664F', loan:'#6B5B95', loan_repay:'#2F6B4F', trust_in:'#2E6B8A', trust_out:'#4C8FAE' };
+const CAT_LABELS = { rent:'إيجار بارتشن', personal_income:'راتب / دخل شخصي', other_in:'دخل آخر', refund:'مرتجع تأمين', work_expense:'مصروف شغل', personal_expense:'مصروف شخصي', loan:'سلفة', loan_prior:'سلفة سابقة', loan_repay:'استرجاع سلفة', trust_in:'استلام أمانة', trust_out:'رد أمانة' };
+const CAT_ICONS  = { rent:'🏠', personal_income:'💼', other_in:'💰', refund:'🔄', work_expense:'🏢', personal_expense:'🏡', loan:'🤝', loan_prior:'📒', loan_repay:'✅', trust_in:'🛡️', trust_out:'📤' };
+const CAT_COLORS = { rent:'#2F6B4F', personal_income:'#8A6D3B', other_in:'#5B9C7E', refund:'#9C6B30', work_expense:'#8B3A2E', personal_expense:'#B8664F', loan:'#6B5B95', loan_prior:'#6B5B95', loan_repay:'#2F6B4F', trust_in:'#2E6B8A', trust_out:'#4C8FAE' };
 let customCats = { in: [], out: [] };
 
 // ── Theme ──
@@ -894,11 +902,12 @@ async function getOpeningBalance(dateStr){
     fromDate = prevRows[0].balance_date;
   }
 
-  var q = sb.from('transactions').select('direction,method,amount,tx_date,bank_account_id').lt('tx_date', dateStr);
+  var q = sb.from('transactions').select('direction,method,amount,tx_date,bank_account_id,category').lt('tx_date', dateStr);
   if(fromDate) q = q.gte('tx_date', fromDate);
   var { data: txs } = await q;
 
   (txs||[]).forEach(function(t){
+    if(t.category==='loan_prior') return; // سلفة سابقة: مفيش أثر على الدرج
     var amt = Number(t.amount) * (t.direction === 'in' ? 1 : -1);
     if(t.method === 'cash') { baseCash += amt; }
     else {
@@ -926,7 +935,7 @@ async function loadDay(dateStr){
   var opening = null, txs = [];
   await Promise.all([
     getOpeningBalance(dateStr).then(function(o){ opening = o; }),
-    sb.from('transactions').select('*').eq('tx_date', dateStr).order('created_at', {ascending:false}).then(function(r){ txs = r.data || []; })
+    sb.from('transactions').select('*').eq('tx_date', dateStr).order('created_at', {ascending:false}).then(function(r){ txs = (r.data || []).filter(function(t){ return t.category!=='loan_prior'; }); })
   ]);
   curOpening = opening;
 
@@ -1157,6 +1166,7 @@ function setCat(v){
   var personField = document.getElementById('person-field');
   var personLabel = document.getElementById('person-label');
   if(v==='loan'){ personField.style.display='block'; personLabel.textContent='اسم الشخص'; }
+  else if(v==='loan_prior'){ personField.style.display='block'; personLabel.textContent='اسم الشخص (مديون من قبل — مش هتتخصم من الدرج)'; }
   else if(v==='loan_repay'){ personField.style.display='block'; personLabel.textContent='اسم الشخص اللي رجع الفلوس'; }
   else if(v==='trust_in'){ personField.style.display='block'; personLabel.textContent='اسم اللي دّالك الأمانة'; }
   else if(v==='trust_out'){ personField.style.display='block'; personLabel.textContent='اسم اللي رجّعت له الأمانة'; }
@@ -1251,11 +1261,11 @@ async function deleteTx(){
 window.deleteTx = deleteTx;
 
 async function updateLoansSub(){
-  var { data: txs } = await sb.from('transactions').select('category,person_name,amount').in('category',['loan','loan_repay']);
+  var { data: txs } = await sb.from('transactions').select('category,person_name,amount').in('category',['loan','loan_prior','loan_repay']);
   var net = {};
   (txs||[]).forEach(function(t){
     if(!t.person_name) return;
-    var amt = Number(t.amount) * (t.category==='loan' ? 1 : -1);
+    var amt = Number(t.amount) * ((t.category==='loan'||t.category==='loan_prior') ? 1 : -1);
     net[t.person_name] = (net[t.person_name]||0) + amt;
   });
   var open = Object.keys(net).filter(k=>net[k]>0.01);
@@ -1264,12 +1274,12 @@ async function updateLoansSub(){
 }
 
 async function openLoansView(){
-  var { data: txs } = await sb.from('transactions').select('*').in('category',['loan','loan_repay']).order('tx_date',{ascending:false});
+  var { data: txs } = await sb.from('transactions').select('*').in('category',['loan','loan_prior','loan_repay']).order('tx_date',{ascending:false});
   txs = txs || [];
   var net = {}, lastDate = {};
   txs.forEach(function(t){
     if(!t.person_name) return;
-    var amt = Number(t.amount) * (t.category==='loan' ? 1 : -1);
+    var amt = Number(t.amount) * ((t.category==='loan'||t.category==='loan_prior') ? 1 : -1);
     net[t.person_name] = (net[t.person_name]||0) + amt;
     if(!lastDate[t.person_name] || t.tx_date > lastDate[t.person_name]) lastDate[t.person_name] = t.tx_date;
   });
@@ -1285,7 +1295,7 @@ async function openLoansView(){
       var safeName = escapeHtml(name).replace(/'/g,"&#39;");
       return '<div class="loan-card">'
         + '<div class="loan-avatar">'+escapeHtml(initial)+'</div>'
-        + '<div class="loan-info"><div class="loan-name">'+escapeHtml(name)+'</div><div class="loan-sub">آخر حركة: '+lastDate[name]+'</div></div>'
+        + '<div class="loan-info" style="cursor:pointer" data-name="'+safeName+'" data-kind="loan" onclick="openPersonView(this)"><div class="loan-name">'+escapeHtml(name)+' ›</div><div class="loan-sub">آخر حركة: '+lastDate[name]+'</div></div>'
         + '<div style="text-align:left"><div class="loan-amt">'+fmt(net[name])+'</div>'
         + '<button class="loan-repay-btn" data-name="'+safeName+'" data-amt="'+net[name]+'" onclick="quickRepayFromBtn(this)">تسجيل رجوع</button></div>'
         + '</div>';
@@ -1310,6 +1320,42 @@ function quickRepayFromBtn(btn){
   setTimeout(()=>{ document.getElementById('tx-amount').value = Math.round(amount); }, 50);
 }
 window.quickRepayFromBtn = quickRepayFromBtn;
+
+// كل حركات شخص واحد (سلفيات أو أمانات)
+async function openPersonView(el){
+  var name = el.getAttribute('data-name'), kind = el.getAttribute('data-kind');
+  var cats = kind==='trust' ? ['trust_in','trust_out'] : ['loan','loan_prior','loan_repay'];
+  var { data: txs } = await sb.from('transactions').select('*').in('category',cats).eq('person_name',name).order('tx_date',{ascending:false});
+  txs = txs || [];
+  var plus = kind==='trust' ? ['trust_in'] : ['loan','loan_prior'];
+  var net = 0, given = 0, back = 0;
+  txs.forEach(function(t){ var a = Number(t.amount); if(plus.includes(t.category)){ net+=a; given+=a; } else { net-=a; back+=a; } });
+  document.getElementById('person-title').textContent = (kind==='trust'?'🛡️ ':'🤝 ') + name;
+  document.getElementById('person-summary').innerHTML = (kind==='trust'?'استلمت: ':'اتسلّف: ')+fmt(given)+' — '+(kind==='trust'?'رديت: ':'رجّع: ')+fmt(back)+' — <b style="color:var(--brass)">المتبقي: '+fmt(net)+' AED</b>';
+  document.getElementById('person-content').innerHTML = txs.length ? '<div class="tx-list">' + txs.map(function(t){
+    var icon = CAT_ICONS[t.category] || '•';
+    var meta = [t.tx_date, t.category==='loan_prior' ? 'بدون أثر على الدرج' : null, t.notes].filter(Boolean).join(' — ');
+    var sign = plus.includes(t.category) ? '+' : '-';
+    return '<div class="tx-row" data-id="'+t.id+'" onclick="openEditFromPerson(this)">'
+      + '<div class="tx-icon '+t.direction+'">'+icon+'</div>'
+      + '<div class="tx-info"><div class="tx-cat">'+(CAT_LABELS[t.category]||t.category)+'</div><div class="tx-meta">'+escapeHtml(meta)+'</div></div>'
+      + '<div class="tx-right"><div class="tx-amt">'+sign+fmt(t.amount)+'</div></div></div>';
+  }).join('') + '</div>' : '<div class="empty-state">مفيش حركات</div>';
+  document.getElementById('person-overlay').classList.add('open');
+  document.getElementById('person-sheet').classList.add('open');
+}
+window.openPersonView = openPersonView;
+function closePersonView(){
+  document.getElementById('person-overlay').classList.remove('open');
+  document.getElementById('person-sheet').classList.remove('open');
+}
+window.closePersonView = closePersonView;
+function openEditFromPerson(row){
+  var id = Number(row.getAttribute('data-id'));
+  closePersonView(); closeLoansView(); closeTrustView();
+  setTimeout(function(){ openEditTx(id); }, 300);
+}
+window.openEditFromPerson = openEditFromPerson;
 
 // ══════════════════════════════════════════════
 // الأمانات — عكس السلفة: trust_in (استلمت) موجب، trust_out (رديت) سالب
@@ -1349,7 +1395,7 @@ async function openTrustView(){
       var safeName = escapeHtml(name).replace(/'/g,"&#39;");
       return '<div class="loan-card">'
         + '<div class="loan-avatar">'+escapeHtml(initial)+'</div>'
-        + '<div class="loan-info"><div class="loan-name">'+escapeHtml(name)+'</div><div class="loan-sub">آخر حركة: '+lastDate[name]+'</div></div>'
+        + '<div class="loan-info" style="cursor:pointer" data-name="'+safeName+'" data-kind="trust" onclick="openPersonView(this)"><div class="loan-name">'+escapeHtml(name)+' ›</div><div class="loan-sub">آخر حركة: '+lastDate[name]+'</div></div>'
         + '<div style="text-align:left"><div class="loan-amt">'+fmt(net[name])+'</div>'
         + '<button class="loan-repay-btn" data-name="'+safeName+'" data-amt="'+net[name]+'" onclick="quickTrustReturnFromBtn(this)">تسجيل رد</button></div>'
         + '</div>';
@@ -1422,7 +1468,7 @@ async function openMonthSummary(){
   var monEnd   = new Date(d.getFullYear(), d.getMonth()+1, 0).toISOString().slice(0,10);
 
   var { data: txs } = await sb.from('transactions').select('*').gte('tx_date',monStart).lte('tx_date',monEnd);
-  txs = txs || [];
+  txs = (txs || []).filter(function(t){ return t.category!=='loan_prior'; });
 
   var totals = {}, totalsCash = {}, totalsBank = {};
   Object.keys(CAT_LABELS).forEach(k=>{totals[k]=0;totalsCash[k]=0;totalsBank[k]=0;});
@@ -1438,7 +1484,7 @@ async function openMonthSummary(){
   window._lastMonthTxs = txs; // للتصدير
 
   // ── فصل شغل عن شخصي ──
-  var workCats = ['rent','refund','work_expense','loan','loan_repay','trust_in','trust_out'];
+  var workCats = ['rent','refund','work_expense','loan','loan_prior','loan_repay','trust_in','trust_out'];
   var personalCats = ['personal_income','personal_expense'];
   var workIn=0, workOut=0, personalIn=0, personalOut=0;
   txs.forEach(function(t){
